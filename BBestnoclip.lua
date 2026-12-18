@@ -693,6 +693,7 @@ local function stopHold()
 end
 
 STEP = "drift"
+local returnTo
 local function checkDrift()
  if not ST.on then return end
  if ST.returning then return end
@@ -716,7 +717,7 @@ local function easeFor(t)
  return easeOutExpo(t)
 end
 
-local function returnTo(target)
+returnTo = function(target)
  if not ST.on then return end
  if ST.returning then return end
  ST.returning = true
@@ -755,6 +756,103 @@ end
 STEP = "stuck"
 local function stuckWatch()
  if not ST.on then return end
+ if ST.returning then return end
+ if ST.stuckCount < CFG.stuckLimit then return end
+ if nowT() - (ST.stuckAt or 0) > CFG.stuckWindow then
+  ST.stuckAt = nowT()
+  return
+ end
+ ST.stuckCount = 0
+ local root = rootOf()
+ if not root then return end
+ local target = ST.lastGood or groundSnap(root.Position)
+ task.spawn(guard(function()
+  returnTo(target)
+ end))
+ say("held harder", C3(255, 180, 120))
+end
+
+STEP = "pin"
+local pinConn = nil
+local function pinTick()
+ if not ST.on then return end
+ local root = rootOf()
+ if not root then return end
+ local anchor = ST.lastGood
+ if not anchor then return end
+ if dist3(root.Position, anchor) > 1.5 then return end
+ pcall(function()
+  root.AssemblyLinearVelocity = V3(0, 0, 0)
+ end)
+end
+
+local function startPin()
+ if pinConn then return end
+ pinConn = RunService.Stepped:Connect(guard(pinTick))
+end
+
+local function stopPin()
+ if not pinConn then return end
+ pcall(function() pinConn:Disconnect() end)
+ pinConn = nil
+end
+
+STEP = "ycheck"
+local function yWatch()
+ if not ST.on then return end
+ local root = rootOf()
+ if not root then return end
+ if not ST.floorY then
+  local y = floorYAt(root.Position)
+  if y then ST.floorY = y end
+  return
+ end
+ local drop = (ST.floorY + CFG.floorLift) - root.Position.Y
+ if drop > 3.5 then
+  local p = V3(root.Position.X, ST.floorY + CFG.floorLift, root.Position.Z)
+  writeRoot(root, p, root.CFrame.LookVector)
+  ST.lastGood = p
+ end
+end
+
+STEP = "floorref"
+local function floorRefresh()
+ if not ST.on then return end
+ local root = rootOf()
+ if not root then return end
+ local y = floorYAt(root.Position)
+ if y then ST.floorY = y end
+end
+
+STEP = "engage"
+local function engage()
+ startHold()
+ startPin()
+ say("ghost on", ON)
+end
+
+local function disengage()
+ stopHold()
+ stopPin()
+ ST.returning = false
+ ST.lastGood = nil
+ ST.floorY = nil
+end
+
+STEP = "hook"
+local prevSetOn = setOn
+setOn = guard(function()
+ prevSetOn()
+ engage()
+end)
+
+local prevSetOff = setOff
+setOff = guard(function()
+ disengage()
+ prevSetOff()
+end)
+
+STEP = "part3ready"
   -- part 4 of 4: supervised loops, guardian, watchdog, cleanup
 
 STEP = "loops"
